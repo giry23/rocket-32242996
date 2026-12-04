@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Rocket</title>
+
+    <!-- Vertex Shader -->
+    <script id="vertex-shader" type="x-shader/x-vertex">
+        attribute vec3 vPosition;
+        attribute float vBrightness;
+        varying float fBrightness;
+
+        uniform float uHeightScale;
+        uniform float uOffsetY;
+        uniform float uYaw;
+        uniform float uPitch;
+        uniform bool uIsFlame;
+        uniform float uFlameTime;
+        uniform float uConeBaseY;
+        uniform float uConeHeight;
+
+        void main(){
+            vec3 pos = vPosition;
+            
+            if (uIsFlame){
+                float t = clamp((pos.y - uConeBaseY) / uConeHeight, 0.0, 1.0);
+
+                float wave = sin(uFlameTime * 13.0) + 0.45 * sin(uFlameTime * 23.0);
+                float flameLenght = 0.29 + 0.035 * wave;
+
+                pos.x *= 0.65;
+                pos.z *= 0.65;
+                pos.y = -t * flameLenght;
+
+                pos.x += t * 0.025 * sin(uFlameTime * 17.0);
+                pos.z += t * 0.015 * sin(uFlameTime * 11.0);
+            }
+
+            float bodyY = pos.y * uHeightScale + uOffsetY;
+
+            //좌우회전
+            float x = cos(uYaw) * pos.x + sin(uYaw) * pos.z;
+            float z = -sin(uYaw) * pos.x + cos(uYaw) * pos.z;
+
+            //상하회전
+            float y = cos(uPitch) * bodyY - sin(uPitch) * z;
+            float depth = sin(uPitch) * bodyY + cos(uPitch) * z;
+
+            vec3 scenePosition = 0.65 * vec3(x, y, -depth);
+            gl_Position = vec4(scenePosition.x, scenePosition.y - 0.25, scenePosition.z, 1.0);
+            fBrightness = vBrightness;
+        }
+    </script>
+
+    <!-- Fragment Shader -->
+    <script id="fragment-shader" type="x-shader/x-fragment">
+        precision mediump float;
+        varying float fBrightness;
+        uniform vec3 bodyColor;
+
+        void main(){
+            gl_FragColor = vec4(bodyColor * fBrightness, 1.0);
+        }
+    </script>
+
+        <script src="Common/webgl-utils.js"></script>
+        <script src="Common/initShaders.js"></script>
+        <script src="Common/MV.js"></script>
+
+</head>
+
+<body>
+    <div style="position: relative; width: 600px; height: 600px;">
+        <canvas id="bg-canvas" width="600" height="600"
+                style="position: absolute; inset: 0;"></canvas>
+    
+        <canvas id="gl-canvas" width="600" height="600"
+                style="position: absolute; inset: 0; cursor: grab; touch-action: none;"></canvas>
+    </div>
+
+    <div>
+        <button id="launch-btn" type="button">발사</button>
+        <button id="seperate-btn" type="button" disabled>분리</button> 
+        
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gl-canvas");
+
+        const gl = WebGLUtils.setupWebGL(canvas);
+
+        if (gl){
+            gl.viewport(0, 0, canvas.width, canvas.height);
+            gl.clearColor(0.0, 0.0, 0.0, 0.0);
+            gl.enable(gl.DEPTH_TEST);
+
+            const program = initShaders(gl, "vertex-shader", "fragment-shader");
+            gl.useProgram(program);
+
+            const radius = 0.16;
+            const bottomY = -0.65;
+            const topY = 0.10;
+            const segments = 40;
+
+            const positions = [];
+            const brightness = [];
+
+            for (let i = 0; i < segments; i++){
+                const angle1 = 2 * Math.PI * i / segments;
+                const angle2 = 2 * Math.PI * (i + 1) / segments;
+
+                const x1 = radius * Math.cos(angle1);
+                const z1 = radius * Math.sin(angle1);
+                const x2 = radius * Math.cos(angle2);
+                const z2 = radius * Math.sin(angle2);
+
+                const top1 = vec3(x1, topY, z1);
+                const top2 = vec3(x2, topY, z2);
+                const bottom1 = vec3(x1, bottomY, z1);
+                const bottom2 = vec3(x2, bottomY, z2);
+
+                positions.push(top1, top2, bottom1);
+                positions.push(top2, bottom2, bottom1);
+
+                const shade1 = 0.78 - 0.20 * Math.cos(angle1);
+                const shade2 = 0.78 - 0.20 * Math.cos(angle2);
+                brightness.push(shade1, shade2, shade1);
+                brightness.push(shade2, shade2, shade1);
+
+
+                positions.push(vec3(0, topY, 0), top2, top1);
+                brightness.push(1.0, 1.0, 1.0);
+
+                positions.push(vec3(0, bottomY, 0), bottom1, bottom2);
+                brightness.push(0.55, 0.55, 0.55);
+            }
+            // 여기까지 만든 정점은 모두 원기둥에 속한다.
+            const cylinderCount = positions.length;
+
+            const noseTip = vec3(0, topY + 0.36, 0);
+
+            for (let i = 0; i < segments; i++) {
+                const angle1 = 2 * Math.PI * i / segments;
+                const angle2 = 2 * Math.PI * (i + 1) / segments;
+
+                const point1 = vec3(radius * Math.cos(angle1), topY, radius * Math.sin(angle1));
+                const point2 = vec3(radius * Math.cos(angle2), topY, radius * Math.sin(angle2));
+
+                positions.push(point1, noseTip, point2);
+
+                const shade1 = 0.85 - 0.15 * Math.cos(angle1);
+                const shade2 = 0.85 - 0.15 * Math.cos(angle2);
+                brightness.push(shade1, (shade1 + shade2) / 2, shade2);
+            }
+
+            const finStart = positions.length;
+
+            positions.push(
+                vec3(radius, bottomY + 0.28, 0),
+                vec3(radius, bottomY, 0),
+                vec3(radius + 0.18, bottomY, 0)
+            );
+            brightness.push(1.0, 1.0, 1.0);
+
+            positions.push(
+                vec3(-radius, bottomY + 0.28, 0),
+                vec3(-radius - 0.18, bottomY, 0),
+                vec3(-radius, bottomY, 0)
+            );
+            brightness.push(1.0, 1.0, 1.0);
+
+            const positionBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, flatten(positions), gl.STATIC_DRAW);
+
+            const vPosition = gl.getAttribLocation(program, "vPosition");
+            gl.vertexAttribPointer(vPosition, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(vPosition);
+
+            const brightnessBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, brightnessBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(brightness), gl.STATIC_DRAW);
+
+            const vBrightness = gl.getAttribLocation(program, "vBrightness");
+            gl.vertexAttribPointer(vBrightness, 1, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(vBrightness);
+
+            const heightLoc = gl.getUniformLocation(program, "uHeightScale");
+            const offsetLoc = gl.getUniformLocation(program, "uOffsetY");
+            const colorLoc = gl.getUniformLocation(program, "bodyColor");
+
+            const yawLoc = gl.getUniformLocation(program, "uYaw");
+            const pitchLoc = gl.getUniformLocation(program, "uPitch");
+            const isFlameLoc = gl.getUniformLocation(program, "uIsFlame");
+            const flameTimeLoc = gl.getUniformLocation(program, "uFlameTime");
+
+            gl.uniform1f(gl.getUniformLocation(program, "uConeBaseY"), topY);
+            gl.uniform1f(gl.getUniformLocation(program, "uConeHeight"), noseTip[1] - topY);
+
+            let yaw = 0;
+            let pitch = 0.20;
+            let activePointer = null;
+            let lastX = 0;
+            let lastY = 0;
+            let lowerY = 0;
+            let upperY = 0;
+            let cameraY = 0;
+
+            const bgCanvas = document.getElementById("bg-canvas");
+            const bg = bgCanvas.getContext("2d");
+
+            function drawCloud(x, y, size){
+                const circles = [
+                    [-0.8, 0, 0.75],
+                    [0, -0.3, 1.0],
+                    [0.9, 0, 0.7]
+                ];
+
+                bg.fillStyle = "white";
+
+                for (const [dx, dy, radius] of circles){
+                    bg.beginPath();
+                    bg.arc(x + dx * size, y + dy * size, radius * size, 0, 2 * Math.PI);
+                    bg.fill();
+                }
+            }
+
+            function drawBackground(){
+                const w = bgCanvas.width;
+                const h = bgCanvas.height;
+
+                bg.fillStyle = "#b8d9fa";
+                bg.fillRect(0, 0, w, h);
+
+                const cloudShift = upperY * 95;
+                const cloudY = (stratY) => (stratY + cloudShift + 60) % (h + 120) - 60;
+
+                drawCloud(100, cloudY(105), 29);
+                drawCloud(465, cloudY(190), 35);
+                drawCloud(175, cloudY(350), 22);
+                drawCloud(530, cloudY(445), 25);
+
+                const padY = 502 + upperY * 150;
+
+                bg.fillStyle = "#505e70";
+                bg.fillRect(195, padY, 210, 17);
+
+                bg.fillStyle = "#758497";
+                bg.fillRect(175, padY + 17, 250, 12);
+            }
+
+            function drawRocket(){
+                drawBackground();
+                gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+                gl.uniform1i(isFlameLoc, 0);
+
+                gl.uniform1f(yawLoc, yaw);
+                gl.uniform1f(pitchLoc, pitch);
+            
+                //1단
+                gl.uniform1f(heightLoc, 1.0);
+                gl.uniform1f(offsetLoc, lowerY - cameraY);
+                gl.uniform3f(colorLoc, 0.95, 0.45, 0.16);
+                gl.drawArrays(gl.TRIANGLES, 0, cylinderCount);
+
+                //1단 날개
+                gl.uniform3f(colorLoc, 0.16, 0.20, 0.28);
+                gl.drawArrays(gl.TRIANGLES, finStart, 6);
+
+                //2단
+                const upperScale = 0.75;
+                gl.uniform1f(heightLoc, upperScale);
+                gl.uniform1f(offsetLoc, topY - bottomY * upperScale + upperY - cameraY);
+                gl.uniform3f(colorLoc, 0.96, 0.97, 1.0);
+                gl.drawArrays(gl.TRIANGLES, 0, finStart);
+
+                if (phase === "rising" || phase === "separated"){
+                    const time = performance.now() / 1000;
+
+                    const engineY = phase === "rising"
+                        ? bottomY + lowerY
+                        : topY + upperY
+
+                    gl.uniform1i(isFlameLoc, 1);
+                    gl.uniform1f(flameTimeLoc, time);
+                    gl.uniform1f(heightLoc, 1.0);
+                    gl.uniform1f(offsetLoc, engineY - cameraY);
+
+                    const green = 0.58 + 0.12 * Math.sin(time * 19.0);
+                    gl.uniform3f(colorLoc, 1.0, green, 0.06);
+
+                    gl.drawArrays(gl.TRIANGLES, cylinderCount, finStart - cylinderCount);
+                }
+            }
+
+            canvas.addEventListener("pointerdown", function (event){
+                if (event.button !==0 || activePointer !==null) return;
+
+                activePointer = event.pointerId;
+                lastX = event.clientX;
+                lastY = event.clientY;
+                canvas.setPointerCapture(event.pointerId);
+                canvas.style.cursor = "grabbing";
+            });
+
+            canvas.addEventListener("pointermove", function (event){
+                if (event.pointerId !==activePointer) return;
+
+                const dx = event.clientX - lastX;
+                const dy = event.clientY - lastY;
+                lastX = event.clientX;
+                lastY = event.clientY;
+
+                yaw += dx * 0.01;
+                pitch += dy * 0.01;
+                pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch));
+
+                drawRocket();
+            });
+
+            function endDrag(event) {
+                if (event.pointerId !== activePointer) return;
+
+                activePointer = null;
+                canvas.style.cursor = "grab";
+            }
+
+            canvas.addEventListener("pointerup", endDrag);
+            canvas.addEventListener("pointercancel", endDrag);
+            canvas.addEventListener("lostpointercapture", endDrag);
+
+            const launchBtn = document.getElementById("launch-btn");
+            const seperateBtn = document.getElementById("seperate-btn");
+
+            let phase = " ready";
+            let lastTime = 0;
+            let splitTime = 0;
+            let splitHeight = 0;
+            const riseSpeed = 0.32;
+
+            function animate(now){
+                const dt = Math.min((now - lastTime) / 1000, 0.05);
+                lastTime = now;
+                                
+                if (phase === "rising"){
+                    lowerY += riseSpeed * dt;
+                    upperY = lowerY;
+                    cameraY = Math.max(0, upperY - 0.50);
+                } else if (phase === "separated"){
+                    splitTime += dt;
+
+                    upperY = splitHeight + riseSpeed * splitTime;
+                    lowerY = upperY - 0.5 * splitTime * splitTime;
+                }
+                drawRocket();
+
+                if (phase === "rising" || phase === "separated"){
+                    requestAnimationFrame(animate);
+                }
+            }
+
+            launchBtn.addEventListener("click", function() {
+                phase = "rising"
+                launchBtn.disabled = true;
+                seperateBtn.disabled = false;
+
+                lastTime = performance.now();
+                requestAnimationFrame(animate);
+            });
+
+            seperateBtn.addEventListener("click", function(){
+                if (phase !== "rising") return;
+
+                splitHeight = lowerY;
+                splitTime = 0;
+                phase = "separated";
+                seperateBtn.disabled = true;
+            });
+            drawRocket();
+        }
+    </script>
+</body>
+32242996 이기령
+</html>
